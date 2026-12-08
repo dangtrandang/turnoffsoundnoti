@@ -1,0 +1,12 @@
+# Build outputs & intermediate files
+build/
+
+# Local signing keystore
+*.keystore
+*.jks
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

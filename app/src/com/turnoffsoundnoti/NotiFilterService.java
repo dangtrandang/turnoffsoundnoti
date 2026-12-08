@@ -1,0 +1,134 @@
+package com.turnoffsoundnoti;
+
+import android.app.Notification;
+import android.media.AudioAttributes;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.service.notification.NotificationListenerService;
+import android.service.notification.StatusBarNotification;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+public class NotiFilterService extends NotificationListenerService {
+    private static final long COOLDOWN_MS = 1500L;
+    private static final Set<String> SYSTEM_DIALER_PKGS = new HashSet<String>(Arrays.asList(
+            "com.android.incallui",
+            "com.android.contacts",
+            "com.android.phone",
+            "com.google.android.dialer",
+            "com.android.server.telecom"
+    ));
+
+    private static volatile NotiFilterService instance;
+    private final Map<String, Long> lastSoundTime = new HashMap<String, Long>();
+
+    public static Set<String> getActiveNotificationPackages() {
+        Set<String> pkgs = new HashSet<String>();
+        NotiFilterService svc = instance;
+        if (svc == null) return pkgs;
+        try {
+            StatusBarNotification[] active = svc.getActiveNotifications();
+            if (active != null) {
+                for (StatusBarNotification sbn : active) {
+                    if (sbn != null && sbn.getPackageName() != null) {
+                        pkgs.add(sbn.getPackageName());
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return pkgs;
+    }
+
+    @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        instance = this;
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        if (instance == this) {
+            instance = null;
+        }
+    }
+
+    @Override
+    public void onNotificationPosted(StatusBarNotification sbn) {
+        if (sbn == null) return;
+        String pkg = sbn.getPackageName();
+        if (pkg == null || pkg.equals(getPackageName())) return;
+
+        Notification noti = sbn.getNotification();
+        if (noti == null) return;
+
+        // Bỏ qua thông báo chạy nền cố định (ongoing / foreground) hoặc group summary
+        int flags = noti.flags;
+        boolean isOngoing = (flags & Notification.FLAG_ONGOING_EVENT) != 0
+                || (flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
+        boolean isSummary = (flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+
+        if (!isOngoing && !isSummary) {
+            Prefs.incrementNotiCount(this, pkg);
+        }
+
+        if (!Prefs.isMasterEnabled(this) || !DndController.isDndActive(this)) {
+            return;
+        }
+
+        // Bỏ qua cuộc gọi SIM mặc định vì DND đã cho phép đổ chuông trực tiếp
+        if (SYSTEM_DIALER_PKGS.contains(pkg)) {
+            return;
+        }
+
+        boolean isVoipCall = Notification.CATEGORY_CALL.equals(noti.category);
+        if (isVoipCall && Prefs.isVoipCallsAllowed(this)) {
+            playSound(RingtoneManager.TYPE_RINGTONE, pkg);
+            return;
+        }
+
+        if (isOngoing || isSummary) {
+            return;
+        }
+
+        if (Prefs.isAppSoundAllowed(this, pkg)) {
+            playSound(RingtoneManager.TYPE_NOTIFICATION, pkg);
+        }
+    }
+
+    private void playSound(int ringtoneType, String pkg) {
+        long now = System.currentTimeMillis();
+        synchronized (lastSoundTime) {
+            Long prev = lastSoundTime.get(pkg);
+            if (prev != null && (now - prev) < COOLDOWN_MS) {
+                return;
+            }
+            lastSoundTime.put(pkg, now);
+        }
+        try {
+            Uri uri = RingtoneManager.getDefaultUri(ringtoneType);
+            if (uri == null) {
+                uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            }
+            if (uri == null) return;
+            Ringtone r = RingtoneManager.getRingtone(getApplicationContext(), uri);
+            if (r != null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(ringtoneType == RingtoneManager.TYPE_RINGTONE
+                                ? AudioAttributes.USAGE_ALARM
+                                : AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                r.setAudioAttributes(attrs);
+                r.play();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+}
