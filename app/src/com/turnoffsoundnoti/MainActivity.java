@@ -188,6 +188,7 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this, "Đã BẬT: Chỉ chuông điện thoại & báo thức được kêu", Toast.LENGTH_SHORT).show();
                 } else {
                     DndController.disableSilentNotifications(MainActivity.this);
+                    NotiFilterService.stopAllSounds();
                     Toast.makeText(MainActivity.this, "Đã TẮT: Thông báo kêu lại bình thường", Toast.LENGTH_SHORT).show();
                 }
                 refreshStatusUi();
@@ -212,9 +213,9 @@ public class MainActivity extends Activity {
         voipRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView voipLabel = new TextView(this);
-        voipLabel.setText("Giữ chuông cuộc gọi Zalo / Messenger");
+        voipLabel.setText("Phát thêm chuông phụ cho cuộc gọi VoIP (chỉ bật nếu Zalo/Mess bị mất chuông)");
         voipLabel.setTextColor(Color.parseColor("#333333"));
-        voipLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        voipLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         voipLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         voipSwitch = new Switch(this);
@@ -223,6 +224,9 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 Prefs.setVoipCallsAllowed(MainActivity.this, isChecked);
+                if (!isChecked) {
+                    NotiFilterService.stopAllSounds();
+                }
             }
         });
         voipRow.addView(voipLabel);

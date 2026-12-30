@@ -28,7 +28,7 @@ public final class Prefs {
     }
 
     public static boolean isVoipCallsAllowed(Context ctx) {
-        return sp(ctx).getBoolean(KEY_ALLOW_VOIP_CALLS, true);
+        return sp(ctx).getBoolean(KEY_ALLOW_VOIP_CALLS, false);
     }
 
     public static void setVoipCallsAllowed(Context ctx, boolean allowed) {
