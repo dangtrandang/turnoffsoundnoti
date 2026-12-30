@@ -57,7 +57,6 @@ public class MainActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private Switch masterSwitch;
-    private Switch voipSwitch;
     private TextView statusText;
     private TextView countSummaryText;
     private LinearLayout permBanner;
@@ -198,40 +197,6 @@ public class MainActivity extends Activity {
         masterRow.addView(masterTextCol);
         masterRow.addView(masterSwitch);
         masterCard.addView(masterRow);
-
-        // Divider
-        View div = new View(this);
-        div.setBackgroundColor(Color.parseColor("#EEEEEE"));
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        divLp.setMargins(0, dp(10), 0, dp(8));
-        div.setLayoutParams(divLp);
-        masterCard.addView(div);
-
-        // VoIP row
-        LinearLayout voipRow = new LinearLayout(this);
-        voipRow.setOrientation(LinearLayout.HORIZONTAL);
-        voipRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView voipLabel = new TextView(this);
-        voipLabel.setText("Phát thêm chuông phụ cho cuộc gọi VoIP (chỉ bật nếu Zalo/Mess bị mất chuông)");
-        voipLabel.setTextColor(Color.parseColor("#333333"));
-        voipLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        voipLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        voipSwitch = new Switch(this);
-        voipSwitch.setChecked(Prefs.isVoipCallsAllowed(this));
-        voipSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                Prefs.setVoipCallsAllowed(MainActivity.this, isChecked);
-                if (!isChecked) {
-                    NotiFilterService.stopAllSounds();
-                }
-            }
-        });
-        voipRow.addView(voipLabel);
-        voipRow.addView(voipSwitch);
-        masterCard.addView(voipRow);
 
         root.addView(masterCard);
 
