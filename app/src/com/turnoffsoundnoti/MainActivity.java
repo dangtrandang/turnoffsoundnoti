@@ -1,25 +1,32 @@
 package com.turnoffsoundnoti;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CompoundButton;
@@ -35,7 +42,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,6 +50,53 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
+    // Tokyo Midnight palette (60-30-10 + dark utility contrast)
+    private static final int COLOR_BG = 0xFF0A1114;
+    private static final int COLOR_SURFACE = 0xFF121C21;
+    private static final int COLOR_SURFACE_ON = 0xFF17252B;
+    private static final int COLOR_SURFACE_STROKE = 0x1AFFFFFF;
+    private static final int COLOR_SURFACE_ON_STROKE = 0x4DE59654;
+
+    private static final int COLOR_GLASS_IDLE_TOP = 0xFF1B272E;
+    private static final int COLOR_GLASS_IDLE_BOTTOM = 0xFF121B20;
+    private static final int COLOR_GLASS_IDLE_STROKE = 0x26FFFFFF;
+
+    private static final int COLOR_GLASS_ACTIVE_TOP = 0xFF1E4E4C;
+    private static final int COLOR_GLASS_ACTIVE_BOTTOM = 0xFF122C2E;
+    private static final int COLOR_GLASS_ACTIVE_STROKE = 0x593CC4BC;
+
+    private static final int COLOR_GLASS_SPECULAR_TOP = 0x22FFFFFF;
+    private static final int COLOR_GLASS_SPECULAR_MID = 0x06FFFFFF;
+    private static final int COLOR_GLASS_SPECULAR_CLEAR = 0x00FFFFFF;
+
+    private static final int COLOR_SEARCH_TOP = 0xFF152026;
+    private static final int COLOR_SEARCH_BOTTOM = 0xFF10191E;
+    private static final int COLOR_SEARCH_STROKE = 0x24FFFFFF;
+
+    private static final int COLOR_PERM_TOP = 0xFF2A2117;
+    private static final int COLOR_PERM_BOTTOM = 0xFF1C1712;
+    private static final int COLOR_PERM_STROKE = 0x66E59654;
+
+    private static final int COLOR_TEAL = 0xFF3CC4BC;
+    private static final int COLOR_TEAL_BADGE_BG = 0x263CC4BC;
+    private static final int COLOR_TEAL_BADGE_STROKE = 0x593CC4BC;
+
+    private static final int COLOR_AMBER = 0xFFE59654;
+    private static final int COLOR_AMBER_DARK = 0xFFC97D40;
+
+    private static final int COLOR_DANGER_TEXT = 0xFFF28B82;
+    private static final int COLOR_DANGER_TOP = 0x29E53935;
+    private static final int COLOR_DANGER_BOTTOM = 0x1AE53935;
+    private static final int COLOR_DANGER_STROKE = 0x55F28B82;
+
+    private static final int COLOR_SWITCH_OFF_TRACK = 0xFF24333B;
+    private static final int COLOR_SWITCH_OFF_STROKE = 0x28FFFFFF;
+
+    private static final int COLOR_TEXT_PRIMARY = 0xFFF4E6D2;
+    private static final int COLOR_TEXT_SECONDARY = 0xFF8FA3AD;
+    private static final int COLOR_TEXT_HINT = 0xFF60747E;
+    private static final int COLOR_RIPPLE = 0x26FFFFFF;
+
     private static class AppItem {
         String packageName;
         String label;
@@ -55,7 +108,10 @@ public class MainActivity extends Activity {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final PathInterpolator easeStandard = new PathInterpolator(0.4f, 0f, 0.2f, 1f);
 
+    private LinearLayout masterCard;
+    private TextView masterStatusBadge;
     private Switch masterSwitch;
     private TextView statusText;
     private TextView countSummaryText;
@@ -69,6 +125,7 @@ public class MainActivity extends Activity {
     private final List<AppItem> filteredApps = new ArrayList<AppItem>();
     private boolean onlyNotiOrAllowed = false;
     private boolean updatingMasterSwitch = false;
+    private Boolean lastMasterActive = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -94,60 +151,207 @@ public class MainActivity extends Activity {
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 
-    private GradientDrawable roundedBg(int color, int radiusDp) {
+    private GradientDrawable roundedBg(int fillColor, int strokeColor, int strokeDp, int radiusDp) {
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(color);
+        gd.setColor(fillColor);
         gd.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0 && strokeColor != 0) {
+            gd.setStroke(dp(strokeDp), strokeColor);
+        }
         return gd;
+    }
+
+    private Drawable liquidGlassBg(int topColor, int bottomColor, int strokeColor, int radiusDp) {
+        GradientDrawable base = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{topColor, bottomColor});
+        base.setCornerRadius(dp(radiusDp));
+        base.setStroke(dp(1), strokeColor);
+
+        GradientDrawable sheen = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{COLOR_GLASS_SPECULAR_TOP, COLOR_GLASS_SPECULAR_MID, COLOR_GLASS_SPECULAR_CLEAR});
+        sheen.setCornerRadius(dp(Math.max(0, radiusDp - 1)));
+
+        LayerDrawable layer = new LayerDrawable(new Drawable[]{base, sheen});
+        int inset = dp(1);
+        layer.setLayerInset(1, inset, inset, inset, inset);
+        return layer;
+    }
+
+    private Drawable rippleBg(Drawable content, int radiusDp) {
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadius(dp(radiusDp));
+        return new RippleDrawable(ColorStateList.valueOf(COLOR_RIPPLE), content, mask);
+    }
+
+    private void styleSwitch(Switch sw, int activeTrackColor) {
+        sw.setShowText(false);
+        sw.setSwitchMinWidth(dp(46));
+        sw.setPadding(0, 0, 0, 0);
+
+        GradientDrawable trackOn = new GradientDrawable();
+        trackOn.setShape(GradientDrawable.RECTANGLE);
+        trackOn.setCornerRadius(dp(13));
+        trackOn.setSize(dp(46), dp(26));
+        trackOn.setColor(activeTrackColor);
+
+        GradientDrawable trackOff = new GradientDrawable();
+        trackOff.setShape(GradientDrawable.RECTANGLE);
+        trackOff.setCornerRadius(dp(13));
+        trackOff.setSize(dp(46), dp(26));
+        trackOff.setColor(COLOR_SWITCH_OFF_TRACK);
+        trackOff.setStroke(dp(1), COLOR_SWITCH_OFF_STROKE);
+
+        StateListDrawable track = new StateListDrawable();
+        track.addState(new int[]{android.R.attr.state_checked}, trackOn);
+        track.addState(new int[]{}, trackOff);
+
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setSize(dp(20), dp(20));
+        thumb.setColor(COLOR_TEXT_PRIMARY);
+        thumb.setStroke(dp(3), 0x00000000);
+
+        sw.setTrackDrawable(track);
+        sw.setThumbDrawable(thumb);
+    }
+
+    private Button makePillBtn(String text, int textColor, int fillTop, int fillBottom, int strokeColor, int radiusDp) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setStateListAnimator(null);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setTextColor(textColor);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setGravity(Gravity.CENTER);
+        b.setSingleLine(true);
+        b.setBackground(rippleBg(liquidGlassBg(fillTop, fillBottom, strokeColor, radiusDp), radiusDp));
+        b.setPadding(dp(12), 0, dp(12), 0);
+        return b;
+    }
+
+    private void updateFilterBtnStyle() {
+        filterBtn.setText(onlyNotiOrAllowed ? "Lọc: Có TB / ON" : "Lọc: Tất cả");
+        if (onlyNotiOrAllowed) {
+            filterBtn.setTextColor(COLOR_TEAL);
+            filterBtn.setBackground(rippleBg(
+                    liquidGlassBg(COLOR_GLASS_ACTIVE_TOP, COLOR_GLASS_ACTIVE_BOTTOM, COLOR_GLASS_ACTIVE_STROKE, 18),
+                    18));
+        } else {
+            filterBtn.setTextColor(COLOR_TEXT_PRIMARY);
+            filterBtn.setBackground(rippleBg(
+                    liquidGlassBg(COLOR_GLASS_IDLE_TOP, COLOR_GLASS_IDLE_BOTTOM, COLOR_GLASS_IDLE_STROKE, 18),
+                    18));
+        }
     }
 
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#F4F6F9"));
+        root.setBackgroundColor(COLOR_BG);
 
-        // Header
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        header.setBackgroundColor(Color.parseColor("#1565C0"));
-        header.setPadding(dp(16), dp(14), dp(16), dp(14));
+        // Clean Dark Top Bar
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(16), dp(16), dp(16), dp(10));
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView title = new TextView(this);
         title.setText("Tắt Tiếng Thông Báo");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setTextColor(COLOR_TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(title);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Chuông điện thoại vẫn kêu • Thông báo vẫn hiện nhưng im tiếng");
-        subtitle.setTextColor(Color.parseColor("#BBDEFB"));
+        subtitle.setText("Chuông gọi & báo thức luôn mở • Thông báo im tiếng");
+        subtitle.setTextColor(COLOR_TEXT_SECONDARY);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        header.addView(subtitle);
-        root.addView(header);
+        subtitle.setPadding(0, dp(2), dp(8), 0);
+        titleCol.addView(subtitle);
+
+        Button muteAllBtn = makePillBtn(
+                "Tắt hết",
+                COLOR_DANGER_TEXT,
+                COLOR_DANGER_TOP,
+                COLOR_DANGER_BOTTOM,
+                COLOR_DANGER_STROKE,
+                16);
+        LinearLayout.LayoutParams muteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        muteAllBtn.setLayoutParams(muteLp);
+        muteAllBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmMuteAll();
+            }
+        });
+
+        topBar.addView(titleCol);
+        topBar.addView(muteAllBtn);
+        root.addView(topBar);
 
         // Permission banner (hidden when permissions granted)
         permBanner = new LinearLayout(this);
         permBanner.setOrientation(LinearLayout.VERTICAL);
-        permBanner.setBackground(roundedBg(Color.parseColor("#FFF3E0"), 10));
-        permBanner.setPadding(dp(12), dp(10), dp(12), dp(10));
+        permBanner.setBackground(liquidGlassBg(COLOR_PERM_TOP, COLOR_PERM_BOTTOM, COLOR_PERM_STROKE, 16));
+        permBanner.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams permLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        permLp.setMargins(dp(12), dp(10), dp(12), 0);
+        permLp.setMargins(dp(16), dp(2), dp(16), dp(8));
         permBanner.setLayoutParams(permLp);
         permBanner.setVisibility(View.GONE);
         root.addView(permBanner);
 
-        // Master control card
-        LinearLayout masterCard = new LinearLayout(this);
+        // Hero Master Card (Liquid Glass Control Layer)
+        masterCard = new LinearLayout(this);
         masterCard.setOrientation(LinearLayout.VERTICAL);
-        masterCard.setBackground(roundedBg(Color.WHITE, 12));
-        masterCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        masterCard.setBackground(liquidGlassBg(
+                COLOR_GLASS_IDLE_TOP, COLOR_GLASS_IDLE_BOTTOM, COLOR_GLASS_IDLE_STROKE, 20));
+        masterCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.setMargins(dp(12), dp(10), dp(12), dp(8));
+        cardLp.setMargins(dp(16), dp(4), dp(16), dp(10));
         masterCard.setLayoutParams(cardLp);
-        masterCard.setElevation(dp(2));
+
+        LinearLayout badgeRow = new LinearLayout(this);
+        badgeRow.setOrientation(LinearLayout.HORIZONTAL);
+        badgeRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams badgeRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeRowLp.bottomMargin = dp(10);
+        badgeRow.setLayoutParams(badgeRowLp);
+
+        masterStatusBadge = new TextView(this);
+        masterStatusBadge.setText("○ ĐANG TẮT");
+        masterStatusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        masterStatusBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        masterStatusBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        masterStatusBadge.setTextColor(COLOR_TEXT_SECONDARY);
+        masterStatusBadge.setBackground(roundedBg(0x14FFFFFF, 0x24FFFFFF, 1, 12));
+        badgeRow.addView(masterStatusBadge);
+
+        TextView heroTag = new TextView(this);
+        heroTag.setText("Bộ lọc âm thanh");
+        heroTag.setTextColor(COLOR_TEXT_SECONDARY);
+        heroTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        heroTag.setPadding(dp(10), 0, 0, 0);
+        badgeRow.addView(heroTag);
+
+        masterCard.addView(badgeRow);
 
         LinearLayout masterRow = new LinearLayout(this);
         masterRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -159,17 +363,18 @@ public class MainActivity extends Activity {
 
         TextView masterLabel = new TextView(this);
         masterLabel.setText("Chế độ Im lặng thông báo");
-        masterLabel.setTextColor(Color.parseColor("#1A1A1A"));
+        masterLabel.setTextColor(COLOR_TEXT_PRIMARY);
         masterLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         masterLabel.setTypeface(Typeface.DEFAULT_BOLD);
         masterTextCol.addView(masterLabel);
 
         statusText = new TextView(this);
         statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        statusText.setPadding(0, dp(2), dp(8), 0);
+        statusText.setPadding(0, dp(3), dp(12), 0);
         masterTextCol.addView(statusText);
 
         masterSwitch = new Switch(this);
+        styleSwitch(masterSwitch, COLOR_TEAL);
         masterSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
@@ -200,17 +405,20 @@ public class MainActivity extends Activity {
 
         root.addView(masterCard);
 
-        // Search & Quick actions
+        // Search & Quick Controls
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setPadding(dp(12), 0, dp(12), dp(6));
+        controls.setPadding(dp(16), 0, dp(16), dp(8));
 
         searchInput = new EditText(this);
         searchInput.setHint("Tìm nhanh ứng dụng (Zalo, Shopee, Facebook...)");
         searchInput.setSingleLine(true);
         searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        searchInput.setBackground(roundedBg(Color.WHITE, 10));
-        searchInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        searchInput.setTextColor(COLOR_TEXT_PRIMARY);
+        searchInput.setHintTextColor(COLOR_TEXT_HINT);
+        searchInput.setBackground(liquidGlassBg(
+                COLOR_SEARCH_TOP, COLOR_SEARCH_BOTTOM, COLOR_SEARCH_STROKE, 14));
+        searchInput.setPadding(dp(14), dp(11), dp(14), dp(11));
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { applyFilter(); }
@@ -225,28 +433,29 @@ public class MainActivity extends Activity {
         btnRowLp.topMargin = dp(8);
         btnRow.setLayoutParams(btnRowLp);
 
-        Button muteAllBtn = makeActionBtn("Tắt tiếng hết", "#E53935");
-        muteAllBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Prefs.clearAllAllowed(MainActivity.this);
-                for (AppItem item : allApps) item.soundAllowed = false;
-                applyFilter();
-                Toast.makeText(MainActivity.this, "Đã gạt OFF tất cả app (chỉ chuông điện thoại kêu)", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        filterBtn = makeActionBtn("Lọc: Tất cả", "#1E88E5");
+        filterBtn = makePillBtn(
+                "Lọc: Tất cả",
+                COLOR_TEXT_PRIMARY,
+                COLOR_GLASS_IDLE_TOP,
+                COLOR_GLASS_IDLE_BOTTOM,
+                COLOR_GLASS_IDLE_STROKE,
+                18);
         filterBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 onlyNotiOrAllowed = !onlyNotiOrAllowed;
-                filterBtn.setText(onlyNotiOrAllowed ? "Lọc: Có TB / ON" : "Lọc: Tất cả");
+                updateFilterBtnStyle();
                 applyFilter();
             }
         });
 
-        Button rescanBtn = makeActionBtn("Quét lại", "#43A047");
+        Button rescanBtn = makePillBtn(
+                "Quét lại",
+                COLOR_TEXT_PRIMARY,
+                COLOR_GLASS_IDLE_TOP,
+                COLOR_GLASS_IDLE_BOTTOM,
+                COLOR_GLASS_IDLE_STROKE,
+                18);
         rescanBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -254,37 +463,33 @@ public class MainActivity extends Activity {
             }
         });
 
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(36), 1f);
-        b1.rightMargin = dp(6);
-        muteAllBtn.setLayoutParams(b1);
+        LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(0, dp(36), 1.2f);
+        filterLp.rightMargin = dp(8);
+        filterBtn.setLayoutParams(filterLp);
 
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(36), 1f);
-        b2.rightMargin = dp(6);
-        filterBtn.setLayoutParams(b2);
+        LinearLayout.LayoutParams rescanLp = new LinearLayout.LayoutParams(0, dp(36), 0.8f);
+        rescanBtn.setLayoutParams(rescanLp);
 
-        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, dp(36), 0.8f);
-        rescanBtn.setLayoutParams(b3);
-
-        btnRow.addView(muteAllBtn);
         btnRow.addView(filterBtn);
         btnRow.addView(rescanBtn);
         controls.addView(btnRow);
 
         countSummaryText = new TextView(this);
         countSummaryText.setText("Đang quét danh sách ứng dụng...");
-        countSummaryText.setTextColor(Color.parseColor("#616161"));
+        countSummaryText.setTextColor(COLOR_TEXT_SECONDARY);
         countSummaryText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        countSummaryText.setPadding(dp(2), dp(6), 0, dp(2));
+        countSummaryText.setPadding(dp(2), dp(8), 0, dp(2));
         controls.addView(countSummaryText);
 
         root.addView(controls);
 
-        // App list
+        // App list (Opaque Content Layer)
         listView = new ListView(this);
         listView.setDivider(null);
-        listView.setDividerHeight(dp(6));
-        listView.setPadding(dp(12), 0, dp(12), dp(12));
+        listView.setDividerHeight(dp(8));
+        listView.setPadding(dp(16), 0, dp(16), dp(16));
         listView.setClipToPadding(false);
+        listView.setCacheColorHint(COLOR_BG);
         listView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         adapter = new AppListAdapter();
@@ -294,15 +499,32 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
-    private Button makeActionBtn(String text, String hexColor) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        b.setBackground(roundedBg(Color.parseColor(hexColor), 8));
-        b.setPadding(dp(6), 0, dp(6), 0);
-        return b;
+    private void confirmMuteAll() {
+        int allowedCount = 0;
+        for (AppItem item : allApps) {
+            if (item.soundAllowed) allowedCount++;
+        }
+        if (allowedCount == 0) {
+            Toast.makeText(this, "Tất cả app đều đang im lặng rồi", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int count = allowedCount;
+        new AlertDialog.Builder(this)
+                .setTitle("Tắt tiếng tất cả ứng dụng?")
+                .setMessage("Gạt OFF toàn bộ " + count + " ứng dụng đang cho phép kêu. Chuông điện thoại và báo thức vẫn hoạt động bình thường.")
+                .setPositiveButton("Tắt hết", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        Prefs.clearAllAllowed(MainActivity.this);
+                        for (AppItem item : allApps) {
+                            item.soundAllowed = false;
+                        }
+                        applyFilter();
+                        Toast.makeText(MainActivity.this, "Đã gạt OFF tất cả app (chỉ chuông điện thoại kêu)", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Hủy", null)
+                .show();
     }
 
     private void refreshStatusUi() {
@@ -314,16 +536,22 @@ public class MainActivity extends Activity {
             permBanner.setVisibility(View.VISIBLE);
             TextView warn = new TextView(this);
             warn.setText("Cần cấp quyền để app hoạt động:");
-            warn.setTextColor(Color.parseColor("#E65100"));
+            warn.setTextColor(COLOR_AMBER);
             warn.setTypeface(Typeface.DEFAULT_BOLD);
             warn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             permBanner.addView(warn);
 
             if (!hasPolicy) {
-                Button b = makeActionBtn("1. Cấp quyền Không làm phiền (DND)", "#EF6C00");
+                Button b = makePillBtn(
+                        "1. Cấp quyền Không làm phiền (DND)",
+                        COLOR_BG,
+                        COLOR_AMBER,
+                        COLOR_AMBER_DARK,
+                        COLOR_AMBER,
+                        12);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
-                lp.topMargin = dp(6);
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+                lp.topMargin = dp(8);
                 b.setLayoutParams(lp);
                 b.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
@@ -333,10 +561,16 @@ public class MainActivity extends Activity {
                 permBanner.addView(b);
             }
             if (!hasListener) {
-                Button b = makeActionBtn("2. Cấp quyền Đọc thông báo", "#FB8C00");
+                Button b = makePillBtn(
+                        "2. Cấp quyền Đọc thông báo",
+                        COLOR_BG,
+                        COLOR_AMBER,
+                        COLOR_AMBER_DARK,
+                        COLOR_AMBER,
+                        12);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
-                lp.topMargin = dp(6);
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+                lp.topMargin = dp(8);
                 b.setLayoutParams(lp);
                 b.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
@@ -354,12 +588,39 @@ public class MainActivity extends Activity {
         masterSwitch.setChecked(active);
         updatingMasterSwitch = false;
 
+        boolean stateChanged = lastMasterActive != null && lastMasterActive.booleanValue() != active;
+        lastMasterActive = Boolean.valueOf(active);
+
         if (active) {
-            statusText.setText("ĐANG BẬT • Chỉ chuông điện thoại, báo thức & app gạt ON mới kêu");
-            statusText.setTextColor(Color.parseColor("#2E7D32"));
+            masterCard.setBackground(liquidGlassBg(
+                    COLOR_GLASS_ACTIVE_TOP, COLOR_GLASS_ACTIVE_BOTTOM, COLOR_GLASS_ACTIVE_STROKE, 20));
+            masterStatusBadge.setText("● ĐANG BẬT");
+            masterStatusBadge.setTextColor(COLOR_TEAL);
+            masterStatusBadge.setBackground(roundedBg(COLOR_TEAL_BADGE_BG, COLOR_TEAL_BADGE_STROKE, 1, 12));
+            statusText.setText("Chỉ chuông điện thoại, báo thức & app gạt ON mới kêu");
+            statusText.setTextColor(COLOR_TEXT_PRIMARY);
         } else {
-            statusText.setText("ĐANG TẮT • Mọi thông báo đang kêu như bình thường");
-            statusText.setTextColor(Color.parseColor("#757575"));
+            masterCard.setBackground(liquidGlassBg(
+                    COLOR_GLASS_IDLE_TOP, COLOR_GLASS_IDLE_BOTTOM, COLOR_GLASS_IDLE_STROKE, 20));
+            masterStatusBadge.setText("○ ĐANG TẮT");
+            masterStatusBadge.setTextColor(COLOR_TEXT_SECONDARY);
+            masterStatusBadge.setBackground(roundedBg(0x14FFFFFF, 0x24FFFFFF, 1, 12));
+            statusText.setText("Mọi thông báo đang kêu như bình thường");
+            statusText.setTextColor(COLOR_TEXT_SECONDARY);
+        }
+
+        if (stateChanged) {
+            masterCard.animate().cancel();
+            masterCard.setAlpha(0.88f);
+            masterCard.setScaleX(0.985f);
+            masterCard.setScaleY(0.985f);
+            masterCard.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(200)
+                    .setInterpolator(easeStandard)
+                    .start();
         }
     }
 
@@ -478,8 +739,7 @@ public class MainActivity extends Activity {
                 LinearLayout row = new LinearLayout(MainActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackground(roundedBg(Color.WHITE, 10));
-                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                row.setPadding(dp(12), dp(11), dp(12), dp(11));
 
                 ImageView icon = new ImageView(MainActivity.this);
                 LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(40), dp(40));
@@ -491,19 +751,23 @@ public class MainActivity extends Activity {
                 textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                 TextView name = new TextView(MainActivity.this);
-                name.setTextColor(Color.parseColor("#212121"));
+                name.setTextColor(COLOR_TEXT_PRIMARY);
                 name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
                 name.setTypeface(Typeface.DEFAULT_BOLD);
                 name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.END);
 
                 TextView sub = new TextView(MainActivity.this);
                 sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
                 sub.setSingleLine(true);
+                sub.setEllipsize(TextUtils.TruncateAt.END);
+                sub.setPadding(0, dp(2), dp(8), 0);
 
                 textCol.addView(name);
                 textCol.addView(sub);
 
                 Switch sw = new Switch(MainActivity.this);
+                styleSwitch(sw, COLOR_AMBER);
 
                 row.addView(icon);
                 row.addView(textCol);
@@ -521,6 +785,14 @@ public class MainActivity extends Activity {
             }
 
             final AppItem item = filteredApps.get(position);
+            convertView.setBackground(rippleBg(
+                    roundedBg(
+                            item.soundAllowed ? COLOR_SURFACE_ON : COLOR_SURFACE,
+                            item.soundAllowed ? COLOR_SURFACE_ON_STROKE : COLOR_SURFACE_STROKE,
+                            1,
+                            14),
+                    14));
+
             vh.icon.setImageDrawable(item.icon);
             vh.name.setText(item.label);
 
@@ -529,7 +801,7 @@ public class MainActivity extends Activity {
             if (item.hasActiveNoti) sb.append(" • Đang có TB");
             if (item.notiCount > 0) sb.append(" • ").append(item.notiCount).append(" TB");
             vh.sub.setText(sb.toString());
-            vh.sub.setTextColor(item.soundAllowed ? Color.parseColor("#1565C0") : Color.parseColor("#757575"));
+            vh.sub.setTextColor(item.soundAllowed ? COLOR_AMBER : COLOR_TEXT_SECONDARY);
 
             vh.sw.setOnCheckedChangeListener(null);
             vh.sw.setChecked(item.soundAllowed);
